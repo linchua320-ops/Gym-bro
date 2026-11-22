@@ -227,7 +227,7 @@ details>summary::-webkit-details-marker{display:none}
     </details>
     <div id="aicfgwrap"><div class="lbl">AI 設定</div>
     <div class="card" id="aicfg">
-      <div class="muted small">在 Claude App 外開啟時，AI 教練和飲食查詢需要你自己的 AI 金鑰。金鑰只存在這支手機的瀏覽器，不會上傳到 GitHub。</div>
+      <div class="muted small" id="aicfgnote">在 Claude App 外開啟時，AI 教練和飲食查詢需要你自己的 AI 金鑰。金鑰只存在這支手機的瀏覽器，不會上傳到 GitHub。</div>
       <div class="seg" id="aiprov"><button data-p="gemini" class="on">Gemini（有免費額度）</button><button data-p="claude">Claude API（付費）</button></div>
       <div class="muted small" id="aihelp"></div>
       <input type="password" id="aikey" placeholder="貼上 API 金鑰" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -433,7 +433,7 @@ function localOnly(){mode='local';setSync('err','只存在本機');
 function banner(t,cls=''){$('#banner').innerHTML=t?`<div class="note ${cls}" style="margin-bottom:12px">${esc(t)}</div>`:''}
 
 /* ================= AI ================= */
-let AI=null, AIimg=false, inClaude=false;
+let AI=null, AIimg=false, inClaude=false, aiPending='';
 const AIK=LS+'_ai';
 const PROV={
   gemini:{help:'到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google 帳號 → Create API key → 複製貼上。免費額度有每日次數限制。',
@@ -445,11 +445,16 @@ async function aiBoot(){
   const C=window.claude;
   if(C&&C.use){try{AI=await C.use('sample')}catch(e){AI=null}}
   if(AI){inClaude=true;try{const l=await AI.limits();AIimg=!!(l&&l.images)}catch(e){AIimg=false}}
-  else{const c=aiCfg();AI=c&&c.key?directAI(c):null;AIimg=!!AI}
+  else{const c=aiCfg();
+    if(c&&c.key){AI=directAI(c);AIimg=true}
+    else if(location.origin==='https://linchua320-ops.github.io'){AI=proxyAI();AIimg=true;
+      try{await AI.json('只回覆這個 JSON：{"ok":true}',{kind:'ping'})}catch(e){if(e.code==='no_key'||e.code==='bad_key'){AI=null;AIimg=false;aiPending=e.code}}}}
   aiApply();
 }
 function aiApply(){
   $('#aicfgwrap').hidden=inClaude;
+  const onSite=location.origin==='https://linchua320-ops.github.io', own=!!(aiCfg()&&aiCfg().key);
+  $('#aicfgnote').textContent=onSite?(AI&&!own?'AI 已經設定好，可以直接用。下面只有在你想改用自己的金鑰時才需要。':aiPending?'AI 伺服器還在等金鑰設定完成。':'也可以貼上你自己的金鑰。'):'在 Claude App 外開啟時，AI 教練和飲食查詢需要你自己的 AI 金鑰。金鑰只存在這支手機的瀏覽器。';
   $('#aifoodoff').hidden=!!AI;$('#aifoodctl').hidden=!AI;
   $('label[for=photoin]').hidden=!AIimg;
   const c=aiCfg();if(c){setProv(c.prov);$('#aikey').value=c.key?'••••••••'+c.key.slice(-4):''}else setProv('gemini');
@@ -469,7 +474,7 @@ $('#aisave').onclick=async()=>{
     AI=test;AIimg=true;$('#aistat').innerHTML='<span class="done">✓ 連線成功，AI 教練和飲食查詢可以用了</span>';aiApply();
   }catch(e){$('#aistat').innerHTML=`<span style="color:var(--bad)">${esc(aiErr(e))}</span>`}
   $('#aisave').disabled=false};
-$('#aiclear').onclick=()=>{try{localStorage.removeItem(AIK)}catch(e){}AI=null;AIimg=false;$('#aikey').value='';$('#aistat').textContent='已清除';aiApply()};
+$('#aiclear').onclick=()=>{try{localStorage.removeItem(AIK)}catch(e){}AI=null;AIimg=false;$('#aikey').value='';$('#aistat').textContent='已清除';aiBoot()};
 
 // Direct call with the user's own key. Same shape as the Claude viewer's sample(): f(prompt,opt) and f.json(prompt,opt).
 async function toB64(blob){
@@ -506,6 +511,13 @@ function directAI(cfg){
   f.json=async(p,o)=>parseJSON(await call(p,o));f.limits=async()=>({images:{maxCount:3}});
   return f}
 function aiOff(){AI=null;aiApply()}
+const PROXY='https://nbksdnlftvxbputcdmvi.supabase.co/functions/v1/ai';
+function proxyAI(){
+  async function call(prompt,opt={}){const imgs=opt.images?[].concat(opt.images):[];const b64=await Promise.all(imgs.map(toB64));let r,b;
+    try{r=await fetch(PROXY,{method:'POST',signal:opt.signal,headers:{'content-type':'application/json'},body:JSON.stringify({kind:opt.kind||'food',prompt,images:b64})});b=await r.json().catch(()=>({}))}
+    catch(e){if(e&&e.name==='AbortError')throw{code:'cancelled'};throw{code:'network'}}
+    if(!r.ok)throw{code:b.code||'upstream_error'};return b.text}
+  const f=async(p,o)=>({text:await call(p,o),truncated:false});f.json=async(p,o)=>parseJSON(await call(p,o));return f}
 function aiErr(e){const c=e&&e.code;
   if(c==='not_granted'||c==='sampling_disabled')return '你沒有允許這個頁面使用 Claude，AI 功能已關閉。';
   if(c==='rate_limited')return '用量到上限了，晚一點再試。';
@@ -515,6 +527,8 @@ function aiErr(e){const c=e&&e.code;
   if(c==='bad_key')return '金鑰無效，請確認有完整複製貼上。';
   if(c==='billing')return 'Claude API 帳戶餘額不足，請先到 Console 儲值。';
   if(c==='network')return '連不到 AI 服務，請檢查網路。';
+  if(c==='no_key')return 'AI 伺服器的金鑰還沒設定好。';
+  if(c==='forbidden')return '這個網址不能使用共用的 AI 伺服器。';
   return 'AI 暫時沒有回應，請再試一次。'}
 
 /* ================= TABS ================= */

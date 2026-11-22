@@ -145,6 +145,7 @@ details>summary::-webkit-details-marker{display:none}
 #tpill button{border:0;background:var(--bg3);border-radius:16px;padding:5px 10px;font-size:12px;color:var(--t1)}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 80px);transform:translateX(-50%) translateY(10px);background:var(--bg3);border:1px solid var(--line2);border-radius:22px;padding:9px 16px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:90vw;text-align:center}
 #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+#aicfg a{color:var(--acc2)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
 
@@ -224,6 +225,15 @@ details>summary::-webkit-details-marker{display:none}
         <button class="btn pri full" id="pfsave">儲存資料</button>
       </div>
     </details>
+    <div id="aicfgwrap"><div class="lbl">AI 設定</div>
+    <div class="card" id="aicfg">
+      <div class="muted small">在 Claude App 外開啟時，AI 教練和飲食查詢需要你自己的 AI 金鑰。金鑰只存在這支手機的瀏覽器，不會上傳到 GitHub。</div>
+      <div class="seg" id="aiprov"><button data-p="gemini" class="on">Gemini（有免費額度）</button><button data-p="claude">Claude API（付費）</button></div>
+      <div class="muted small" id="aihelp"></div>
+      <input type="password" id="aikey" placeholder="貼上 API 金鑰" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="grid2"><button class="btn pri" id="aisave">儲存並測試</button><button class="btn" id="aiclear">清除金鑰</button></div>
+      <div id="aistat" class="small"></div>
+    </div></div>
     <div class="lbl">過去菜單</div>
     <div class="card"><div class="list" id="planhist"></div></div>
   </section>
@@ -253,6 +263,8 @@ details>summary::-webkit-details-marker{display:none}
 
     <div class="card ai" id="aifood">
       <div class="ct"><h2>智慧查詢</h2><span class="muted small">打字或拍照</span></div>
+      <div id="aifoodoff" class="stack" hidden><div class="note">先到「AI 教練」頁的「AI 設定」貼上金鑰，就能打字或拍照查營養。</div><button class="btn" onclick="sw('coach');setTimeout(()=>$('#aicfg').scrollIntoView({behavior:'smooth'}),100)">前往 AI 設定</button></div>
+      <div id="aifoodctl" class="stack">
       <textarea id="fq" rows="2" placeholder="例：7-11 雞胸肉 原味一包、茶葉蛋兩顆、半碗白飯"></textarea>
       <div class="photo" id="photoprev" hidden><img id="photoimg" alt="食物照片"><div class="stack" style="gap:4px"><span class="small muted">已附照片，有營養標示最準</span><button class="btn ghost" id="photoclear" style="padding:5px 10px;font-size:12px">移除照片</button></div></div>
       <div class="grid2">
@@ -261,6 +273,7 @@ details>summary::-webkit-details-marker{display:none}
       </div>
       <input type="file" id="photoin" accept="image/*" capture="environment" class="vh">
       <div id="fres"></div>
+      </div>
     </div>
 
     <div class="lbl">常吃的食物（點一下加入）</div>
@@ -420,22 +433,88 @@ function localOnly(){mode='local';setSync('err','只存在本機');
 function banner(t,cls=''){$('#banner').innerHTML=t?`<div class="note ${cls}" style="margin-bottom:12px">${esc(t)}</div>`:''}
 
 /* ================= AI ================= */
-let AI=null, AIimg=false;
+let AI=null, AIimg=false, inClaude=false;
+const AIK=LS+'_ai';
+const PROV={
+  gemini:{help:'到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google 帳號 → Create API key → 複製貼上。免費額度有每日次數限制。',
+    model:{food:'gemini-3.8-flash',coach:'gemini-3.8-flash'}},
+  claude:{help:'到 <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Claude Console</a> 建立 API key（需先儲值）。查一次飲食約台幣幾毛，排一次菜單約一兩元。',
+    model:{food:'claude-haiku-5-5',coach:'claude-sonnet-5-5'}}};
+function aiCfg(){try{return JSON.parse(localStorage.getItem(AIK)||'null')}catch(e){return null}}
 async function aiBoot(){
-  const C=window.claude;if(!C||!C.use)return aiOff();
-  try{AI=await C.use('sample')}catch(e){AI=null}
-  if(!AI)return aiOff();
-  try{const l=await AI.limits();AIimg=!!(l&&l.images)}catch(e){AIimg=false}
-  if(!AIimg)$('label[for=photoin]').hidden=true;
+  const C=window.claude;
+  if(C&&C.use){try{AI=await C.use('sample')}catch(e){AI=null}}
+  if(AI){inClaude=true;try{const l=await AI.limits();AIimg=!!(l&&l.images)}catch(e){AIimg=false}}
+  else{const c=aiCfg();AI=c&&c.key?directAI(c):null;AIimg=!!AI}
+  aiApply();
+}
+function aiApply(){
+  $('#aicfgwrap').hidden=inClaude;
+  $('#aifoodoff').hidden=!!AI;$('#aifoodctl').hidden=!AI;
+  $('label[for=photoin]').hidden=!AIimg;
+  const c=aiCfg();if(c){setProv(c.prov);$('#aikey').value=c.key?'••••••••'+c.key.slice(-4):''}else setProv('gemini');
   renderCoach();
 }
-function aiOff(){AI=null;$('#aifood').innerHTML='<div class="ct"><h2>智慧查詢</h2></div><div class="note">AI 查詢要從 Claude App 開啟這個頁面才能用。現在可以用下面的常吃食物或手動新增。</div>';renderCoach()}
+let provSel='gemini';
+function setProv(p){provSel=PROV[p]?p:'gemini';$('#aiprov').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.p===provSel));$('#aihelp').innerHTML=PROV[provSel].help}
+$('#aiprov').querySelectorAll('button').forEach(b=>b.onclick=()=>setProv(b.dataset.p));
+$('#aikey').onfocus=()=>{if($('#aikey').value.startsWith('••'))$('#aikey').value=''};
+$('#aisave').onclick=async()=>{
+  let key=$('#aikey').value.trim();const old=aiCfg();
+  if(key.startsWith('••')&&old&&old.prov===provSel)key=old.key;
+  if(!key||key.startsWith('••'))return toast('請貼上金鑰');
+  const test=directAI({prov:provSel,key});$('#aistat').innerHTML='<span class="thinking"><span class="spin"></span>測試中…</span>';$('#aisave').disabled=true;
+  try{const r=await test.json('只回覆這個 JSON：{"ok":true}',{kind:'food'});if(!r||r.ok!==true)throw{code:'invalid_json'};
+    try{localStorage.setItem(AIK,JSON.stringify({prov:provSel,key}))}catch(e){}
+    AI=test;AIimg=true;$('#aistat').innerHTML='<span class="done">✓ 連線成功，AI 教練和飲食查詢可以用了</span>';aiApply();
+  }catch(e){$('#aistat').innerHTML=`<span style="color:var(--bad)">${esc(aiErr(e))}</span>`}
+  $('#aisave').disabled=false};
+$('#aiclear').onclick=()=>{try{localStorage.removeItem(AIK)}catch(e){}AI=null;AIimg=false;$('#aikey').value='';$('#aistat').textContent='已清除';aiApply()};
+
+// Direct call with the user's own key. Same shape as the Claude viewer's sample(): f(prompt,opt) and f.json(prompt,opt).
+async function toB64(blob){
+  const img=await createImageBitmap(blob);const sc=Math.min(1,1280/Math.max(img.width,img.height));
+  const cv=document.createElement('canvas');cv.width=Math.round(img.width*sc);cv.height=Math.round(img.height*sc);cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+  return cv.toDataURL('image/jpeg',.85).split(',')[1]}
+function parseJSON(t){try{return JSON.parse(t)}catch(e){}
+  const f=t.match(/```(?:json)?\s*([\s\S]*?)```/);if(f){try{return JSON.parse(f[1])}catch(e){}}
+  const a=t.search(/[\[{]/),b=Math.max(t.lastIndexOf('}'),t.lastIndexOf(']'));
+  if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch(e){}}throw{code:'invalid_json',text:t}}
+function directAI(cfg){
+  const P=PROV[cfg.prov]||PROV.gemini;
+  async function call(prompt,opt={}){
+    const kind=opt.kind||'food', model=P.model[kind], imgs=opt.images?[].concat(opt.images):[];
+    const b64=await Promise.all(imgs.map(toB64));let res,body;
+    try{
+      if(cfg.prov==='claude'){
+        res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:opt.signal,headers:{'content-type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+          body:JSON.stringify({model,max_tokens:kind==='coach'?8000:1500,messages:[{role:'user',content:[...b64.map(d=>({type:'image',source:{type:'base64',media_type:'image/jpeg',data:d}})),{type:'text',text:prompt}]}]})});
+        body=await res.json().catch(()=>({}));if(!res.ok)throw res;
+        return (body.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('');
+      }else{
+        res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',signal:opt.signal,headers:{'content-type':'application/json','x-goog-api-key':cfg.key},
+          body:JSON.stringify({contents:[{role:'user',parts:[...b64.map(d=>({inline_data:{mime_type:'image/jpeg',data:d}})),{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:kind==='coach'?16000:4000}})});
+        body=await res.json().catch(()=>({}));if(!res.ok)throw res;
+        const t=(body.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('');if(!t)throw{code:'empty'};return t;
+      }
+    }catch(e){
+      if(e&&e.name==='AbortError')throw{code:'cancelled'};
+      if(e instanceof Response){const st=e.status;throw{code:st===401||st===403||st===400&&/key/i.test(JSON.stringify(body))?'bad_key':st===429?'rate_limited':st===402||/credit|billing/i.test(JSON.stringify(body))?'billing':'upstream_error'}}
+      if(e&&e.code)throw e;throw{code:'network'}}
+  }
+  const f=async(p,o)=>({text:await call(p,o),truncated:false});
+  f.json=async(p,o)=>parseJSON(await call(p,o));f.limits=async()=>({images:{maxCount:3}});
+  return f}
+function aiOff(){AI=null;aiApply()}
 function aiErr(e){const c=e&&e.code;
   if(c==='not_granted'||c==='sampling_disabled')return '你沒有允許這個頁面使用 Claude，AI 功能已關閉。';
   if(c==='rate_limited')return '用量到上限了，晚一點再試。';
   if(c==='invalid_json')return 'AI 回覆格式不對，請再按一次。';
   if(c==='image_rejected')return '照片無法讀取，換一張試試。';
   if(c==='cancelled')return '已停止。';
+  if(c==='bad_key')return '金鑰無效，請確認有完整複製貼上。';
+  if(c==='billing')return 'Claude API 帳戶餘額不足，請先到 Console 儲值。';
+  if(c==='network')return '連不到 AI 服務，請檢查網路。';
   return 'AI 暫時沒有回應，請再試一次。'}
 
 /* ================= TABS ================= */
@@ -541,7 +620,7 @@ async function coachGenerate(extra){
   lines.push(PLAN_FORMAT);
   coachBusy=true;coachCtl=new AbortController();renderCoachBusy('教練正在看你的紀錄排課表…');
   try{
-    const data=await AI.json(lines.join('\n\n'),{modelTier:'default',effort:'medium',cache:false,signal:coachCtl.signal,
+    const data=await AI.json(lines.join('\n\n'),{modelTier:'default',effort:'medium',cache:false,signal:coachCtl.signal,kind:'coach',
       onText:()=>renderCoachBusy('教練正在寫菜單…')});
     if(!data||!Array.isArray(data.days))throw{code:'invalid_json'};
     data.days.forEach(d=>{d.dow=Math.min(7,Math.max(1,parseInt(d.dow)||1));d.exercises=(d.exercises||[]).map(e=>({...e,muscle:MGM[e.muscle]?e.muscle:detectMuscle(e.name)}))});
@@ -560,7 +639,7 @@ function renderCoach(){
   const p=curPlan(), prev=S.plans[S.plans.length-1], hasProfile=!!(S.profile.w||S.profile.h);
   if(!coachBusy){
     let h='';
-    if(!AI)h=`<div class="note">AI 教練要從 Claude App 開啟這個頁面才能使用。</div>`;
+    if(!AI)h=`<div class="card ai"><div class="ct"><h2>開啟 AI 教練</h2></div><div class="muted">在下方「AI 設定」貼上金鑰就能使用（從 Claude App 開啟則不需要）。</div><button class="btn pri full" onclick="$('#aicfg').scrollIntoView({behavior:'smooth'})">前往 AI 設定</button></div>`;
     else if(!p){const isNew=!prev;
       h=`<div class="card ai"><div class="ct"><h2>${isNew?'讓 AI 教練幫你排第一週':'新的一週開始了'}</h2></div>
         <div class="muted">${isNew?'先在下面填好身體資料和目標（至少體重），教練會照你的時間、器材和想加強的部位排菜單。':'教練會看上週實際完成的紀錄'+(prev.fb?'和你的回饋':'')+'，調整這週的重量和動作。'}</div>
@@ -680,7 +759,7 @@ ${photo?'附了一張照片：可能是食物本身、超商商品包裝或營�
   fCtl=new AbortController();
   $('#fres').innerHTML=`<div class="thinking"><span class="spin"></span><span>查詢中…</span><button class="btn ghost" id="fstop" style="margin-left:auto;padding:5px 10px;font-size:12px">停止</button></div>`;
   $('#fstop').onclick=()=>fCtl.abort();$('#fqgo').disabled=true;
-  try{const opt={modelTier:'default',effort:'low',signal:fCtl.signal};if(photo)opt.images=[photo];
+  try{const opt={modelTier:'default',effort:'low',signal:fCtl.signal};if(!inClaude)opt.kind='food';if(photo)opt.images=[photo];
     const r=await AI.json(prompt,opt);
     fItems=(r.items||[]).map(i=>({name:String(i.name||'未命名'),p:r1(num(i.protein)),c:Math.round(num(i.calories)),carb:r1(num(i.carbs)),fat:r1(num(i.fat)),src:i.source||'estimate'}));
     if(!fItems.length)throw{code:'invalid_json'};renderFres(r.note);

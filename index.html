@@ -368,7 +368,11 @@ function blankState(){return{profile:{h:'',w:'',goal:'增肌',days:'4',min:'60',
   targets:{p:160,c:3200},foods:[],plans:[],days:{}}}
 let S=blankState();
 function day(k=dkey()){if(!S.days[k])S.days[k]={date:k,ex:[],food:[]};return S.days[k]}
-function curPlan(){const mk=dkey(monday());return S.plans.find(p=>p.week===mk)||null}
+function planWeekFor(d=new Date()){const m=monday(d);if(d.getDay()===6||d.getDay()===0)m.setDate(m.getDate()+7);return dkey(m)} // made on Sat/Sun → counts for next week
+function curPlan(){const mk=dkey(monday());const own=S.plans.find(p=>p.week===mk);if(own)return own;
+  const past=S.plans.filter(p=>p.week<=mk).sort((a,b)=>a.week<b.week?-1:1).pop();if(past)return past;
+  return S.plans.slice().sort((a,b)=>a.week<b.week?-1:1)[0]||null}
+function isCarried(p){return !!p&&p.week<dkey(monday())}
 
 /* ================= STORAGE ================= */
 // Cloud: claude.ai artifact database, private per user (data/users/<id>/...). Local copy kept for instant load and offline use.
@@ -447,8 +451,7 @@ async function aiBoot(){
   if(AI){inClaude=true;try{const l=await AI.limits();AIimg=!!(l&&l.images)}catch(e){AIimg=false}}
   else{const c=aiCfg();
     if(c&&c.key){AI=directAI(c);AIimg=true}
-    else if(location.origin==='https://linchua320-ops.github.io'){AI=proxyAI();AIimg=true;
-      try{await AI.json('只回覆這個 JSON：{"ok":true}',{kind:'ping'})}catch(e){if(e.code==='no_key'||e.code==='bad_key'){AI=null;AIimg=false;aiPending=e.code}}}}
+    else if(location.origin==='https://linchua320-ops.github.io'){AI=proxyAI();AIimg=true}}
   aiApply();
 }
 function aiApply(){
@@ -529,6 +532,7 @@ function aiErr(e){const c=e&&e.code;
   if(c==='network')return '連不到 AI 服務，請檢查網路。';
   if(c==='no_key')return 'AI 伺服器的金鑰還沒設定好。';
   if(c==='forbidden')return '這個網址不能使用共用的 AI 伺服器。';
+  if(c==='timeout')return 'AI 想太久了，請再按一次。';
   return 'AI 暫時沒有回應，請再試一次。'}
 
 /* ================= TABS ================= */
@@ -585,7 +589,7 @@ function renderTodayPlan(){const el=$('#todayplan');const p=curPlan();const pd=p
   if(!pd){el.innerHTML=`<div class="card"><div class="ct"><h2>今天休息日</h2><span class="badge">週${WD[new Date().getDay()]}</span></div><div class="muted">${esc(p.data.restNote||'睡飽、吃夠蛋白質，明天再練。')}</div></div>`;return}
   const done=new Set((S.days[dkey()]?.ex||[]).map(e=>e.name));
   const n=pd.exercises.filter(e=>done.has(e.name)).length;
-  el.innerHTML=`<div class="card"><div class="ct"><h2>今日菜單：${esc(pd.title)}</h2><span class="badge ${n===pd.exercises.length?'ok':''}">${n}/${pd.exercises.length}</span></div>
+  el.innerHTML=`<div class="card">${isCarried(p)?'<div class="muted small">沿用上週菜單 · 可到 AI 教練更新</div>':''}<div class="ct"><h2>今日菜單：${esc(pd.title)}</h2><span class="badge ${n===pd.exercises.length?'ok':''}">${n}/${pd.exercises.length}</span></div>
     <div class="list">${pd.exercises.map((e,i)=>`<button class="li" data-pi="${i}" style="background:none;border:0;border-bottom:1px solid var(--line);text-align:left;width:100%;color:inherit">
       <div style="min-width:0"><div class="n ${done.has(e.name)?'done':''}">${done.has(e.name)?'✓ ':''}${esc(e.name)}</div><div class="m">${esc(e.sets)}組 × ${esc(e.reps)}${e.weight?' @ '+esc(e.weight)+'kg':''}${e.tip?' · '+esc(e.tip):''}</div></div>
       <span class="badge">帶入</span></button>`).join('')}</div></div>`;
@@ -622,7 +626,7 @@ const PLAN_FORMAT=`只回覆一個 JSON 物件，格式：
 "days":[{"dow":1到7(1=週一),"title":"例：推(胸肩三頭)","exercises":[{"name":"繁體中文動作名","muscle":"chest|back|shoulder|arms|core|glutes|legs 擇一","sets":數字,"reps":"例 8-10","weight":建議重量kg數字或null,"rest":休息秒數,"tip":"一句技術或強度提示"}]}]}
 規則：days 的數量等於每週訓練天數，分散在一週中並留休息日；每天 4-7 個動作且能在指定時間內完成；只用學員有的器材；避開傷痛部位的風險動作；有歷史紀錄的動作，依紀錄做漸進超負荷給具體重量；沒有紀錄的給保守起始重量或 null；動作名稱優先使用：${MG.flatMap(g=>g.ex).join('、')}。`;
 async function coachGenerate(extra){
-  if(!AI||coachBusy)return;const mk=dkey(monday());const existing=curPlan();const prev=S.plans.filter(p=>p.week<mk).pop();
+  if(!AI||coachBusy)return;const mk=planWeekFor();const existing=curPlan();const prev=S.plans.filter(p=>p.week<mk).sort((a,b)=>a.week<b.week?-1:1).pop();
   const lines=['你是一位專業、實際的健身教練，要幫學員排「一週」的重量訓練菜單，學員用繁體中文。','【學員資料】',profileText()];
   const hist=bestByExercise();lines.push('【近 6 週各動作最佳組】',hist.length?hist.join('\n'):'尚無紀錄');
   if(prev){const from=prev.week,to=dkey(new Date(new Date(prev.week+'T00:00:00').getTime()+6*864e5));
@@ -639,7 +643,7 @@ async function coachGenerate(extra){
     if(!data||!Array.isArray(data.days))throw{code:'invalid_json'};
     data.days.forEach(d=>{d.dow=Math.min(7,Math.max(1,parseInt(d.dow)||1));d.exercises=(d.exercises||[]).map(e=>({...e,muscle:MGM[e.muscle]?e.muscle:detectMuscle(e.name)}))});
     data.days.sort((a,b)=>a.dow-b.dow);
-    const plan={id:uid(),week:mk,created:Date.now(),data,fb:existing?.fb||null,request:extra||''};
+    const plan={id:uid(),week:mk,created:Date.now(),data,fb:existing&&existing.week===mk?existing.fb:null,request:extra||''};
     S.plans=S.plans.filter(p=>p.week!==mk);S.plans.push(plan);
     if(data.nutrition&&num(data.nutrition.protein)>0){S.targets={p:Math.round(num(data.nutrition.protein)),c:Math.round(num(data.nutrition.calories,S.targets.c))}}
     mark('profile');toast('本週菜單已更新');
@@ -647,7 +651,7 @@ async function coachGenerate(extra){
   coachBusy=false;renderCoach();renderTodayPlan();renderFoodTotals();
 }
 function renderCoachBusy(msg){$('#coachai').innerHTML=`<div class="card ai"><div class="thinking"><span class="spin"></span><span>${esc(msg)}</span></div>
-  <div class="muted small">通常要 20–60 秒。可以先切去別的頁面。</div><button class="btn ghost" id="cstop">停止</button></div>`;$('#cstop').onclick=()=>coachCtl&&coachCtl.abort()}
+  <div class="muted small">通常要 30–90 秒，請停在這個 App 裡等它完成。</div><button class="btn ghost" id="cstop">停止</button></div>`;$('#cstop').onclick=()=>coachCtl&&coachCtl.abort()}
 function renderCoach(){
   fillProfile();
   const p=curPlan(), prev=S.plans[S.plans.length-1], hasProfile=!!(S.profile.w||S.profile.h);
@@ -659,18 +663,23 @@ function renderCoach(){
         <div class="muted">${isNew?'先在下面填好身體資料和目標（至少體重），教練會照你的時間、器材和想加強的部位排菜單。':'教練會看上週實際完成的紀錄'+(prev.fb?'和你的回饋':'')+'，調整這週的重量和動作。'}</div>
         ${!isNew&&!prev.fb?'<div class="note">上週還沒填回饋，填了調整會更準。</div>':''}
         <button class="btn pri full" id="cgen"${!hasProfile?' disabled':''}>${isNew?'產生本週菜單':'依紀錄排本週菜單'}</button></div>`}
+    else if(isCarried(p))h=`<div class="card ai"><div class="ct"><h2>新的一週開始了</h2></div>
+      <div class="muted">下面先沿用 ${fmtDate(p.week,{month:'numeric',day:'numeric'})} 那週的菜單，照樣可以練。想讓教練依上週的紀錄${p.fb?'和回饋':''}調整，按下面的按鈕。</div>
+      ${!p.fb?'<div class="note">上週還沒填回饋，先在下面填，調整會更準。</div>':''}
+      <button class="btn pri full" id="cgen">依紀錄更新本週菜單</button>
+      <textarea id="creq" rows="2" placeholder="（選填）這週有什麼要特別調整的？"></textarea></div>`;
     else h=`<div class="card ai"><div class="ct"><h2>想調整這週菜單？</h2></div>
       <textarea id="creq" rows="2" placeholder="例：週三要加班改成只練 40 分鐘；肩膀有點痛，推的動作減量；想多練二頭"></textarea>
       <button class="btn pri full" id="cadj">請教練調整</button></div>`;
     $('#coachai').innerHTML=h;
-    $('#cgen')&&($('#cgen').onclick=()=>coachGenerate(''));
+    $('#cgen')&&($('#cgen').onclick=()=>coachGenerate(($('#creq')&&$('#creq').value.trim())||''));
     $('#cadj')&&($('#cadj').onclick=()=>{const t=$('#creq').value.trim();if(!t)return toast('寫下想調整什麼');coachGenerate(t)});
   }
   // plan view
   if(!p){$('#coachplan').innerHTML='';}
   else{const d=p.data;const today=dowMon();const doneNames=k=>new Set((S.days[k]?.ex||[]).map(e=>e.name));
-    const mon=new Date(p.week+'T00:00:00');
-    $('#coachplan').innerHTML=`<div class="lbl">本週菜單 · ${fmtDate(p.week,{month:'numeric',day:'numeric'})} 起</div>
+    const mon=p.week>dkey(monday())?new Date(p.week+'T00:00:00'):monday();
+    $('#coachplan').innerHTML=`<div class="lbl">${isCarried(p)?'沿用中的菜單 · '+fmtDate(p.week,{month:'numeric',day:'numeric'})+' 那週':p.week>dkey(monday())?'下週菜單 · '+fmtDate(p.week,{month:'numeric',day:'numeric'})+' 起':'本週菜單 · '+fmtDate(p.week,{month:'numeric',day:'numeric'})+' 起'}</div>
     <div class="card"><div class="ct"><h2>${esc(d.title||'本週菜單')}</h2>${d.nutrition?`<span class="badge">${esc(d.nutrition.protein)}g · ${esc(d.nutrition.calories)}kcal</span>`:''}</div>
       <div class="muted">${esc(d.summary||'')}</div>
       ${(d.adjustments||[]).length?`<div class="note"><b style="color:var(--t0)">這週調整了：</b><br>${d.adjustments.map(esc).join('<br>')}</div>`:''}

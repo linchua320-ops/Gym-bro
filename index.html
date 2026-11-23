@@ -437,7 +437,8 @@ function localOnly(){mode='local';setSync('err','只存在本機');
 function banner(t,cls=''){$('#banner').innerHTML=t?`<div class="note ${cls}" style="margin-bottom:12px">${esc(t)}</div>`:''}
 
 /* ================= AI ================= */
-let AI=null, AIimg=false, inClaude=false, aiPending='';
+let AI=null, AIimg=false, inClaude=false;
+const ON_SITE=location.origin==='https://linchua320-ops.github.io';
 const AIK=LS+'_ai';
 const PROV={
   gemini:{help:'到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google 帳號 → Create API key → 複製貼上。免費額度有每日次數限制。',
@@ -449,15 +450,12 @@ async function aiBoot(){
   const C=window.claude;
   if(C&&C.use){try{AI=await C.use('sample')}catch(e){AI=null}}
   if(AI){inClaude=true;try{const l=await AI.limits();AIimg=!!(l&&l.images)}catch(e){AIimg=false}}
-  else{const c=aiCfg();
-    if(c&&c.key){AI=directAI(c);AIimg=true}
-    else if(location.origin==='https://linchua320-ops.github.io'){AI=proxyAI();AIimg=true}}
+  else if(ON_SITE){AI=proxyAI();AIimg=true;try{localStorage.removeItem(AIK)}catch(e){}} // GitHub site: always the shared server
+  else{const c=aiCfg();if(c&&c.key){AI=directAI(c);AIimg=true}}
   aiApply();
 }
 function aiApply(){
-  $('#aicfgwrap').hidden=inClaude;
-  const onSite=location.origin==='https://linchua320-ops.github.io', own=!!(aiCfg()&&aiCfg().key);
-  $('#aicfgnote').textContent=onSite?(AI&&!own?'AI 已經設定好，可以直接用。下面只有在你想改用自己的金鑰時才需要。':aiPending?'AI 伺服器還在等金鑰設定完成。':'也可以貼上你自己的金鑰。'):'在 Claude App 外開啟時，AI 教練和飲食查詢需要你自己的 AI 金鑰。金鑰只存在這支手機的瀏覽器。';
+  $('#aicfgwrap').hidden=inClaude||ON_SITE;
   $('#aifoodoff').hidden=!!AI;$('#aifoodctl').hidden=!AI;
   $('label[for=photoin]').hidden=!AIimg;
   const c=aiCfg();if(c){setProv(c.prov);$('#aikey').value=c.key?'••••••••'+c.key.slice(-4):''}else setProv('gemini');
@@ -533,7 +531,7 @@ function aiErr(e){const c=e&&e.code;
   if(c==='no_key')return 'AI 伺服器的金鑰還沒設定好。';
   if(c==='forbidden')return '這個網址不能使用共用的 AI 伺服器。';
   if(c==='timeout')return 'AI 想太久了，請再按一次。';
-  return 'AI 暫時沒有回應，請再試一次。'}
+  return 'AI 暫時沒有回應，請再試一次。'+(c?'（'+c+'）':'')}
 
 /* ================= TABS ================= */
 const TITLES={workout:'今日訓練',coach:'AI 教練',body:'肌群地圖',food:'飲食紀錄',hist:'訓練歷史'};

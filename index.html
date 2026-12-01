@@ -627,17 +627,37 @@ function renderToday(){const d=S.days[dkey()];const ex=d?d.ex:[];
     <div class="row"><span class="badge">${e.vol.toLocaleString()} kg</span><button class="x" data-rm="${e.id}" aria-label="刪除"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div></div>`}).join('')
     :'<div class="empty">還沒紀錄任何動作</div>';
   $('#todaylist').querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{S.del[b.dataset.rm]=Date.now();d.ex=d.ex.filter(x=>x.id!==b.dataset.rm);mark(dkey());renderToday();renderTodayPlan()})}
-function planToday(){const p=curPlan();if(!p)return null;return(p.data.days||[]).find(x=>+x.dow===dowMon())||null}
-function renderTodayPlan(){const el=$('#todayplan');const p=curPlan();const pd=planToday();
+// Which plan session to do today: a session you choose > today's scheduled one (if not done yet this week) > the next one not done yet
+const PK=LS+'_pick';
+function getPick(){try{const o=JSON.parse(localStorage.getItem(PK)||'null');return o&&o.date===dkey()?o.idx:null}catch(e){return null}}
+function setPick(i){try{localStorage.setItem(PK,JSON.stringify({date:dkey(),idx:i}))}catch(e){}}
+function sessionsDone(p){const from=dkey(monday()),today=dkey();const days=p.data.days||[];
+  return days.map(d=>{const need=Math.max(1,Math.ceil(d.exercises.length/2));const names=new Set(d.exercises.map(e=>e.name));
+    return Object.keys(S.days).some(k=>k>=from&&k<today&&S.days[k].ex.filter(e=>names.has(e.name)).length>=need)})}
+function planChoice(){const p=curPlan();if(!p||!(p.data.days||[]).length)return null;const days=p.data.days,done=sessionsDone(p);
+  const pk=getPick();if(pk!=null&&days[pk])return{idx:pk,how:'pick',done};
+  const sch=days.findIndex(d=>+d.dow===dowMon());if(sch>=0&&!done[sch])return{idx:sch,how:'sched',done};
+  const next=days.findIndex((d,i)=>!done[i]);if(next>=0)return{idx:next,how:'next',done};
+  return{idx:-1,how:'alldone',done}}
+function planToday(){const p=curPlan(),c=planChoice();return p&&c&&c.idx>=0?p.data.days[c.idx]:null}
+function renderTodayPlan(){const el=$('#todayplan');const p=curPlan();
   if(!p){el.innerHTML=`<div class="card"><div class="ct"><h2>還沒有本週菜單</h2></div><div class="muted">到「AI 教練」讓教練依你的目標排這週的課表。</div><button class="btn pri" onclick="sw('coach')">去排菜單</button></div>`;return}
-  if(!pd){el.innerHTML=`<div class="card"><div class="ct"><h2>今天休息日</h2><span class="badge">週${WD[new Date().getDay()]}</span></div><div class="muted">${esc(p.data.restNote||'睡飽、吃夠蛋白質，明天再練。')}</div></div>`;return}
+  const c=planChoice(),days=p.data.days||[],pd=c.idx>=0?days[c.idx]:null;
+  const chips=`<div class="chips">${days.map((d,i)=>`<button class="chip${i===c.idx?' on':''}" data-day="${i}">${c.done[i]?'✓ ':''}${esc(d.title)}</button>`).join('')}</div>`;
+  const head=isCarried(p)?'<div class="muted small">沿用上週菜單 · 可到 AI 教練更新</div>':'';
+  if(!pd){el.innerHTML=`<div class="card">${head}<div class="ct"><h2>這週的菜單都練完了</h2><span class="badge ok">${days.length}/${days.length}</span></div>
+    <div class="muted">今天可以休息，或點下面任一天再練一次。${p.data.restNote?esc(p.data.restNote):''}</div>${chips}</div>`;bindDays(el);return}
+  const note=c.how==='sched'?`今天是週${WD[new Date().getDay()]}，照排程`:c.how==='next'?`今天不在原本排程，建議接著做還沒練的這天（原本排週${WD[pd.dow%7]}）`:`你選了這天（原本排週${WD[pd.dow%7]}）`;
   const done=new Set((S.days[dkey()]?.ex||[]).map(e=>e.name));
   const n=pd.exercises.filter(e=>done.has(e.name)).length;
-  el.innerHTML=`<div class="card">${isCarried(p)?'<div class="muted small">沿用上週菜單 · 可到 AI 教練更新</div>':''}<div class="ct"><h2>今日菜單：${esc(pd.title)}</h2><span class="badge ${n===pd.exercises.length?'ok':''}">${n}/${pd.exercises.length}</span></div>
+  el.innerHTML=`<div class="card">${head}<div class="ct"><h2>今天練：${esc(pd.title)}</h2><span class="badge ${n===pd.exercises.length?'ok':''}">${n}/${pd.exercises.length}</span></div>
+    <div class="muted small">${note}。想換一天就點下面。</div>${chips}
     <div class="list">${pd.exercises.map((e,i)=>`<button class="li" data-pi="${i}" style="background:none;border:0;border-bottom:1px solid var(--line);text-align:left;width:100%;color:inherit">
       <div style="min-width:0"><div class="n ${done.has(e.name)?'done':''}">${done.has(e.name)?'✓ ':''}${esc(e.name)}</div><div class="m">${esc(e.sets)}組 × ${esc(e.reps)}${e.weight?' @ '+esc(e.weight)+'kg':''}${e.tip?' · '+esc(e.tip):''}</div></div>
       <span class="badge">帶入</span></button>`).join('')}</div></div>`;
-  el.querySelectorAll('[data-pi]').forEach(b=>b.onclick=()=>{const e=pd.exercises[+b.dataset.pi];pickEx(e.name,e);$('#logcard').scrollIntoView({behavior:'smooth',block:'start'})})}
+  el.querySelectorAll('[data-pi]').forEach(b=>b.onclick=()=>{const e=pd.exercises[+b.dataset.pi];pickEx(e.name,e);$('#logcard').scrollIntoView({behavior:'smooth',block:'start'})});
+  bindDays(el)}
+function bindDays(el){el.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{setPick(+b.dataset.day);renderTodayPlan()})}
 
 /* ================= TIMER (timestamp based: keeps counting when you switch tabs or lock the phone) ================= */
 let tEnd=0,tTot=0,tIv=null,aCtx=null;
@@ -730,7 +750,7 @@ function renderCoach(){
       ${d.nutrition?.tip?`<div class="muted small">飲食：${esc(d.nutrition.tip)}</div>`:''}
       <div class="stack" style="gap:8px">${d.days.map(x=>{const dt=new Date(mon.getTime()+(x.dow-1)*864e5);const dn=doneNames(dkey(dt));const n=x.exercises.filter(e=>dn.has(e.name)).length;
         return`<details class="day${x.dow===today?' today':''}"${x.dow===today?' open':''}><summary><div><b>週${WD[x.dow%7]}</b> <span class="muted">${esc(x.title)}</span></div><span class="badge ${n&&n===x.exercises.length?'ok':''}">${n}/${x.exercises.length}</span></summary>
-        <div class="body">${x.exercises.map(e=>`<div class="pe"><div style="min-width:0"><div class="${dn.has(e.name)?'done':''}"><span class="mdot" style="background:${(MGM[e.muscle]||MG[0]).color}"></span>${esc(e.name)}</div>${e.tip?`<div class="tip">${esc(e.tip)}</div>`:''}</div>
+        <div class="body"><button class="btn ghost" data-today="${d.days.indexOf(x)}" style="padding:6px 10px;font-size:12px;margin-bottom:6px">今天練這天</button>${x.exercises.map(e=>`<div class="pe"><div style="min-width:0"><div class="${dn.has(e.name)?'done':''}"><span class="mdot" style="background:${(MGM[e.muscle]||MG[0]).color}"></span>${esc(e.name)}</div>${e.tip?`<div class="tip">${esc(e.tip)}</div>`:''}</div>
           <div class="spec">${esc(e.sets)}×${esc(e.reps)}<div class="muted small">${e.weight?esc(e.weight)+' kg':''}${e.rest?' · 休'+esc(e.rest)+'s':''}</div></div></div>`).join('')}</div></details>`}).join('')}</div>
     </div>`}
   // feedback
@@ -745,6 +765,7 @@ function renderCoach(){
       <div class="grid2"><label class="field"><span>本週體重 kg</span><input type="number" id="fb-w" value="${esc(f.w||'')}" inputmode="decimal"></label>
         <label class="field"><span>其他</span><input type="text" id="fb-note" value="${esc(f.note||'')}" placeholder="睡眠、工作量…"></label></div>
       <button class="btn full" id="fbsave">儲存回饋</button></div>`;
+    $('#coachplan').querySelectorAll('[data-today]').forEach(b=>b.onclick=()=>{setPick(+b.dataset.today);renderTodayPlan();sw('workout')});
     ['int','fat'].forEach(k=>$('#fb-'+k).querySelectorAll('button').forEach(b=>b.onclick=()=>{$('#fb-'+k).querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on')}));
     $('#fbsave').onclick=()=>{fbPlan.fb={int:$('#fb-int .on')?.textContent||'',fat:$('#fb-fat .on')?.textContent||'',sore:$('#fb-sore').value.trim(),like:$('#fb-like').value.trim(),w:$('#fb-w').value,note:$('#fb-note').value.trim(),at:Date.now()};
       if(fbPlan.fb.w){S.profile.w=fbPlan.fb.w;S.pt=Date.now()}mark('profile');toast('回饋已儲存');renderCoach()}}
